@@ -23,6 +23,11 @@ Open **http://localhost:8080** and enter the password. Drag one or more files in
 the Library panel or click **Upload**, wait for preparation, then pick an episode.
 The room limit is eight viewers.
 
+In **Audio and subtitles → Move subtitles**, drag the text or focus it and use
+arrow keys (Shift for larger steps). Position is saved per episode on your device;
+**Reset position** restores bottom center. Burned-in tracks need a subtitle-free
+copy prepared once before they can move.
+
 The image includes Node.js 24, FFmpeg and fonts, runs as a non-root user, and uses
 CPU encoding. The deployment includes a health check, automatic restarts and bounded
 logs. Videos, uploads, prepared media and saved room state stay in your host
@@ -85,6 +90,9 @@ Upload limits and playback timing are also configurable in `.env.example`.
 
 The player menus select audio, subtitles and quality independently for each
 viewer. Turning off burned-in subtitles prepares an extra subtitle-free copy.
+Use **Chat** in the player controls to show or hide the sidebar, including in
+fullscreen. Fullscreen keeps room chat on the right so you can send messages
+while watching; collapsing it gives the video the full width.
 Deleting an episode permanently removes its original file, attached tracks and
 all prepared copies and cache to reclaim disk space.
 
@@ -118,6 +126,7 @@ Logins last seven days and survive restarts. The health endpoint reveals only
 npm test                  # server, media and sync checks (requires FFmpeg)
 npm run test:ui           # browser checks against a running local server without PASSWORD
 npm run test:playback     # isolated playback regression
+npm run test:chat-ui      # isolated fullscreen chat regression
 npm run test:upload-ui    # isolated upload regression
 ```
 

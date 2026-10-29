@@ -8,6 +8,7 @@ import {
 } from '/shared/sync.js?v=buffering-1';
 import { BUFFER, bufferedAhead, requiredBuffer } from '/shared/playback.js?v=buffering-1';
 import { StreamPlayer } from '/stream-player.js?v=lazy-hls-1';
+import { SubtitlePosition } from '/subtitle-position.js?v=1';
 
 const $ = (id) => document.getElementById(id);
 
@@ -20,6 +21,9 @@ const el = {
   trackMenu: $('trackMenu'),
   subGroup: $('subGroup'),
   subList: $('subList'),
+  moveSubsBtn: $('moveSubsBtn'),
+  resetSubsBtn: $('resetSubsBtn'),
+  positionSubsHint: $('positionSubsHint'),
   audioGroup: $('audioGroup'),
   audioList: $('audioList'),
   qualityBtn: $('qualityBtn'),
@@ -28,6 +32,10 @@ const el = {
   qualityList: $('qualityList'),
   qualityHint: $('qualityHint'),
   stage: $('stage'),
+  watchLayout: $('watchLayout'),
+  sidebar: $('sidebar'),
+  chatToggleBtn: $('chatToggleBtn'),
+  hideChatBtn: $('hideChatBtn'),
   controls: $('controls'),
   placeholder: $('placeholder'),
   placeholderTitle: $('placeholderTitle'),
@@ -102,6 +110,7 @@ const state = {
   confirmDelete: null,
 };
 const streamPlayer = new StreamPlayer(el.video, { onMetadata: restoreSourcePosition });
+const subtitlePosition = new SubtitlePosition(el.stage, el.video);
 const audioPlayer = new StreamPlayer(el.altAudio, { onMetadata: () => {
   const room = state.room?.state;
   const target = room ? expectedPosition(room, serverNow()) : el.video.currentTime;
@@ -395,6 +404,7 @@ function handle(msg) {
         if (job.mediaId === msg.id && job.phase === 'preparing') {
           job.encode = msg.progress;
           job.startedEncoding = true;
+          job.preparationStage = msg.stage;
           scheduleUploadRender();
         }
       }
@@ -413,6 +423,11 @@ function handle(msg) {
         const fresh = state.media ? state.mediaList.find((m) => m.id === state.media.id) : null;
         if (fresh) {
           state.media = { ...state.media, ...fresh };
+          if (fresh.audioTracks?.some((t) => t.index === state.tracks.audio && t.missing)) {
+            applyAudio();
+            renderTrackMenu();
+            toast('Selected audio is unavailable. Switched to default audio.', 'error');
+          }
           const pending = state.cleanPending;
           const waiting = pending && pending.id === fresh.id;
           if (waiting) {
@@ -920,7 +935,7 @@ function defaultTracks(media) {
 
   const audioTracks = media.audioTracks || [];
   let audio = Number(saved.audio);
-  if (!audioTracks.some((t) => t.index === audio)) audio = 0;
+  if (!audioTracks.some((t) => t.index === audio && !t.missing)) audio = 0;
 
   // Quality: default to the sharpest rendition, honour a remembered choice only
   // if this episode still offers it.
@@ -944,6 +959,7 @@ function subtitleOptions(media) {
   const options = [];
   if (media.bakedSubs && subs.length) {
     options.push({ value: 'styled', label: subs[0].label || 'Subtitles', note: 'styled' });
+    options.push({ value: String(subs[0].index), label: subs[0].label || 'Subtitles', note: 'movable text' });
     options.push({ value: 'off', label: 'Off' });
     for (const s of subs.slice(1)) options.push({ value: String(s.index), label: s.label, note: s.external ? 'external' : '' });
     return options;
@@ -959,7 +975,8 @@ function audioOptions(media) {
   return tracks.map((t) => ({
     value: t.index,
     label: t.label,
-    note: t.muxed ? '' : t.external ? 'external' : '',
+    note: t.missing ? 'unavailable' : t.muxed ? '' : t.external ? 'external' : '',
+    disabled: Boolean(t.missing),
   }));
 }
 
@@ -991,6 +1008,7 @@ function applyTracks({ keepPosition = true, force = false } = {}) {
 
   const subs = textSubs(media);
   const choice = state.tracks.sub;
+  subtitlePosition.select(media.id);
   const wanted = choice === 'off' || choice === 'styled' ? null : subs.find((s) => String(s.index) === choice) || null;
 
   // A rendition is (quality x subtitle mode): 1080p with burned subs, 720p with
@@ -1012,7 +1030,9 @@ function applyTracks({ keepPosition = true, force = false } = {}) {
     else requestBuild(media, { clean: true });
   }
 
-  setSource(url, wanted, { keepPosition, force });
+  // Keep burned-in text alone while the clean rendition is being built.
+  const cleanReady = !media.bakedSubs || url === quality?.cleanUrl || url === media.cleanUrl;
+  setSource(url, cleanReady ? wanted : null, { keepPosition, force });
   applyAudio();
   renderTrackMenu();
   renderQualityMenu();
@@ -1065,23 +1085,26 @@ function restoreSourcePosition() {
 }
 
 function detachTextTracks() {
+  subtitlePosition.bind(null);
   for (const node of [...el.video.querySelectorAll('track')]) node.remove();
 }
 
 /** Soft subtitles: no typesetting, but switchable and switchable-off. */
 function showTextTrack(media, track) {
+  const src = track?.vtt ? `/media/${media.id}/subs/${track.vtt}` : null;
+  if (src && el.video.querySelector('track')?.getAttribute('src') === src) return;
   detachTextTracks();
   if (!track || !track.vtt) return;
   const node = document.createElement('track');
   node.kind = 'subtitles';
   node.label = track.label || 'Subtitles';
   node.srclang = track.lang || 'und';
-  node.src = `/media/${media.id}/subs/${track.vtt}`;
+  node.src = src;
   node.default = true;
   el.video.appendChild(node);
   const enable = () => {
-    const native = el.video.textTracks?.[0];
-    if (native) native.mode = 'showing';
+    if (node.parentNode !== el.video) return;
+    subtitlePosition.bind(node.track);
   };
   node.addEventListener('load', enable);
   setTimeout(enable, 200);
@@ -1092,7 +1115,8 @@ function applyAudio() {
   const media = state.media;
   if (!media) return;
   const tracks = media.audioTracks || [];
-  const chosen = tracks.find((t) => t.index === state.tracks.audio) || tracks[0];
+  const chosen = tracks.find((t) => t.index === state.tracks.audio && !t.missing) || tracks[0];
+  if (chosen && chosen.index !== state.tracks.audio) state.tracks.audio = chosen.index;
 
   if (!chosen || chosen.muxed || !chosen.url) {
     audioPlayer.destroy();
@@ -1131,6 +1155,8 @@ function syncAltAudio(roomState, position) {
 
 /** Ask the server for the subtitle-free rendition; it is cached afterwards. */
 function requestBuild(media, { height = null, clean = false } = {}) {
+  // The primary resolution uses video.clean.mp4, not an alternate-height file.
+  if (height === media.qualities?.[0]?.height) height = null;
   const pending = state.cleanPending;
   if (pending?.id === media.id && pending.height === height && pending.clean === clean) return;
   state.cleanPending = { id: media.id, height, clean, progress: 0 };
@@ -1147,10 +1173,27 @@ function chooseSubtitle(value) {
   const media = state.media;
   if (!media) return;
   state.tracks.sub = String(value);
+  if (value === 'styled') subtitlePosition.enable(false);
   saveTrackPref(media.id, { sub: state.tracks.sub });
   applyTracks();
   closeTrackMenu();
 }
+
+el.moveSubsBtn.addEventListener('click', () => {
+  const media = state.media;
+  if (!media) return;
+  subtitlePosition.select(media.id);
+  subtitlePosition.enable(!subtitlePosition.enabled);
+  if (subtitlePosition.enabled && (state.tracks.sub === 'styled' || state.tracks.sub === 'off')) {
+    state.tracks.sub = String(textSubs(media)[0].index);
+    saveTrackPref(media.id, { sub: state.tracks.sub });
+  }
+  applyTracks();
+});
+el.resetSubsBtn.addEventListener('click', () => {
+  subtitlePosition.reset();
+  renderTrackMenu();
+});
 
 function chooseAudio(index) {
   const media = state.media;
@@ -1195,6 +1238,18 @@ function renderTrackMenu() {
   const media = state.media;
   const subOpts = subtitleOptions(media);
   const audioOpts = audioOptions(media);
+  if (media) subtitlePosition.select(media.id);
+  const movable = textSubs(media).length > 0;
+  el.moveSubsBtn.classList.toggle('hidden', !movable);
+  el.moveSubsBtn.setAttribute('aria-pressed', String(subtitlePosition.enabled));
+  el.moveSubsBtn.querySelector('.subtitle-move-state').textContent = subtitlePosition.enabled ? 'On' : 'Off';
+  el.resetSubsBtn.classList.toggle('hidden', !movable || !subtitlePosition.enabled);
+  el.positionSubsHint.classList.toggle('hidden', !movable);
+  el.positionSubsHint.textContent = subtitlePosition.enabled
+    ? state.cleanPending?.id === media?.id
+      ? 'Preparing movable subtitles… They will appear when the subtitle-free copy is ready.'
+      : 'Drag the text on the video, or focus it and use arrow keys. Saved for this episode on this device.'
+    : media?.bakedSubs ? 'Moving uses text subtitles; a subtitle-free copy is prepared if needed.' : 'Move subtitles anywhere on the video.';
 
   // Nothing to switch: no button, no menu, no clutter.
   const show = subOpts.length > 1 || audioOpts.length > 1;
@@ -1204,7 +1259,7 @@ function renderTrackMenu() {
     return;
   }
 
-  el.subGroup.classList.toggle('hidden', subOpts.length < 2);
+  el.subGroup.classList.toggle('hidden', !movable && subOpts.length < 2);
   el.audioGroup.classList.toggle('hidden', audioOpts.length < 2);
 
   const pending = state.cleanPending?.id === media?.id ? state.cleanPending : null;
@@ -1226,6 +1281,7 @@ function renderTrackMenu() {
       trackItem({
         label: option.label,
         note: option.note,
+        disabled: option.disabled,
         active: option.value === state.tracks.audio,
         onClick: () => chooseAudio(option.value),
       }),
@@ -1351,9 +1407,10 @@ function updateMetaUI() {
   if (streamed) bits.push(`${streamed}p${media.height > streamed ? ' (from ' + media.height + 'p)' : ''}`);
   if (media.hdr) bits.push('HDR tone-mapped');
   const softSubs = textSubs(media);
-  if (media.bakedSubs) bits.push('subtitles burned in');
-  else if (softSubs.length) bits.push(`${softSubs.length} subtitle track${softSubs.length > 1 ? 's' : ''}`);
-  if (media.bakedSubs && softSubs.length > 1) bits.push(`${softSubs.length - 1} switchable`);
+  const onClean = !media.bakedSubs || state.sourceUrl === media.cleanUrl || state.sourceUrl === chosenQuality(media)?.cleanUrl;
+  if (!onClean) bits.push('subtitles burned in');
+  else if (state.tracks.sub === 'off') bits.push('subtitles off');
+  else if (softSubs.length) bits.push(subtitlePosition.enabled ? 'movable subtitles' : 'text subtitles');
   const audioCount = media.audioTracks?.length || 0;
   if (audioCount > 1) bits.push(`${audioCount} audio tracks`);
   if (media.hasBitmapSubs && !media.bakedSubs) bits.push('bitmap subs not supported');
@@ -1859,8 +1916,9 @@ function fillUploadRow(job, row, queued) {
     phase.textContent = 'Preparing';
     fill.style.width = `${Math.max(1, job.encode || 0)}%`;
     // The server encodes one episode at a time, so a second upload waits its turn.
+    const preparation = { probing: 'reading media', subtitles: 'extracting subtitles', fonts: 'extracting fonts', poster: 'creating preview' }[job.preparationStage];
     detail.textContent = job.startedEncoding
-      ? `converting for the browser · ${Math.round(job.encode || 0)}%`
+      ? preparation || `converting for the browser · ${Math.round(job.encode || 0)}%`
       : 'uploaded · waiting for the encoder';
     cancel.classList.add('hidden');
   } else if (job.phase === 'done') {
@@ -1933,6 +1991,12 @@ function checkUploadJobs() {
   for (const job of UPLOAD.following) {
     if (!job.mediaId || job.phase !== 'preparing' || job.finishing) continue;
     const uploaded = state.mediaList.find((m) => m.id === job.mediaId);
+    if (uploaded?.preparing) {
+      job.encode = uploaded.progress;
+      job.preparationStage = uploaded.preparationStage;
+      job.startedEncoding = true;
+      scheduleUploadRender();
+    }
     if (uploaded?.prepared) {
       job.finishing = true;
       job.phase = 'done';
@@ -2161,9 +2225,49 @@ el.uploadBar.addEventListener('click', (event) => {
 // ---------------------------------------------------------------------------
 
 function selectTab(name) {
+  setSidebarVisible(true);
   document.querySelectorAll('.tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.tab === name));
   document.querySelectorAll('.panel').forEach((panel) => panel.classList.toggle('active', panel.id === `panel-${name}`));
+  updateChatToggle();
 }
+
+function updateChatToggle() {
+  const visible = !el.sidebar.hidden && (document.fullscreenElement === el.watchLayout || $('panel-chat').classList.contains('active'));
+  const label = visible ? 'Hide chat' : 'Show chat';
+  el.chatToggleBtn.setAttribute('aria-expanded', String(visible));
+  el.chatToggleBtn.setAttribute('aria-label', label);
+  el.chatToggleBtn.title = label;
+  el.chatToggleBtn.classList.toggle('on', visible);
+}
+
+function setSidebarVisible(visible) {
+  el.sidebar.hidden = !visible;
+  el.watchLayout.classList.toggle('sidebar-hidden', !visible);
+  localStorage.setItem('anisync:sidebar-hidden', String(!visible));
+  updateChatToggle();
+  if (visible) el.messages.scrollTop = el.messages.scrollHeight;
+}
+
+setSidebarVisible(localStorage.getItem('anisync:sidebar-hidden') !== 'true');
+el.chatToggleBtn.addEventListener('click', () => {
+  if (el.chatToggleBtn.getAttribute('aria-expanded') === 'true') {
+    setSidebarVisible(false);
+  } else {
+    if (document.fullscreenElement === el.watchLayout) setSidebarVisible(true);
+    else selectTab('chat');
+  }
+  showControls();
+});
+el.hideChatBtn.addEventListener('click', () => {
+  setSidebarVisible(false);
+  el.chatToggleBtn.focus();
+  showControls();
+});
+document.addEventListener('fullscreenchange', () => {
+  updateChatToggle();
+  if (!el.sidebar.hidden) el.messages.scrollTop = el.messages.scrollHeight;
+  showControls();
+});
 
 document.querySelectorAll('.tab').forEach((tab) => {
   tab.addEventListener('click', () => selectTab(tab.dataset.tab));
@@ -2282,8 +2386,10 @@ document.addEventListener('click', (event) => {
 });
 
 function toggleFullscreen() {
-  if (document.fullscreenElement) document.exitFullscreen();
-  else el.stage.requestFullscreen?.();
+  const request = document.fullscreenElement
+    ? document.exitFullscreen()
+    : el.watchLayout.requestFullscreen?.();
+  request?.catch(() => toast('Fullscreen is unavailable in this browser', 'error'));
 }
 
 el.fsBtn.addEventListener('click', toggleFullscreen);

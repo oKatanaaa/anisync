@@ -133,6 +133,7 @@ body {
 
 .stage {
   position: relative;
+  container-type: inline-size;
   flex: 0 1 auto;
   width: 100%;
   aspect-ratio: 16 / 9;
@@ -151,6 +152,35 @@ body {
   background: #000;
 }
 .stage video::cue { font-family: var(--font); }
+
+.subtitle-position {
+  position: absolute;
+  z-index: 3;
+  transform: translate(-50%, -100%);
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: white;
+  font-size: clamp(14px, 2.2cqw, 34px);
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 3px #000, 0 0 5px #000, 1px 0 2px #000;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.subtitle-position.hidden { display: none; }
+.subtitle-position:hover, .subtitle-position:focus-visible, .subtitle-position.dragging {
+  border-color: var(--accent);
+  background: rgba(0, 0, 0, 0.5);
+  outline: none;
+}
+.subtitle-position.dragging { cursor: grabbing; }
 
 /* Lives inside the fullscreen stage; never catches clicks or covers controls. */
 .playback-status {
@@ -316,7 +346,7 @@ body {
 .seek::-moz-range-thumb { width: 13px; height: 13px; border: 0; border-radius: 50%; background: #fff; }
 
 .controls-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.skip-controls { display: flex; flex: none; align-items: center; gap: 2px; }
+.skip-controls { display: flex; flex: none; max-width: 100%; flex-wrap: wrap; align-items: center; gap: 2px; }
 
 .icon-btn {
   flex-shrink: 0;
@@ -408,7 +438,9 @@ body {
   overflow: hidden;
 }
 
-.tabs { display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); }
+.sidebar-header { display: flex; align-items: center; border-bottom: 1px solid var(--line); padding-right: 6px; flex: none; }
+.fullscreen-chat-title { display: none; margin: 0; padding: 16px; font-size: 14px; font-weight: 600; }
+.tabs { display: flex; flex: 1; min-width: 0; gap: 4px; padding: 8px; }
 .tab {
   flex: 1;
   border: 0; border-radius: 10px;
@@ -713,6 +745,42 @@ body {
 .track-item .track-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .track-item .track-note { font-size: 10.5px; color: var(--muted); }
 .track-item[disabled] { opacity: 0.55; cursor: default; }
+.subtitle-move-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 5px 0 8px;
+  padding: 9px 10px;
+  border: 1px solid rgba(167, 139, 250, 0.48);
+  border-radius: 9px;
+  background: rgba(139, 92, 246, 0.12);
+  color: #ede9fe;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.subtitle-move-btn > svg { flex: none; color: var(--accent); }
+.subtitle-move-btn > span:first-of-type { flex: 1; }
+.subtitle-move-state {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+  font-size: 10px;
+}
+.subtitle-move-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: rgba(139, 92, 246, 0.24);
+}
+.subtitle-move-btn[aria-pressed="true"] .subtitle-move-state {
+  background: var(--accent);
+  color: #0b0b12;
+}
+.subtitle-move-btn:hover { background: rgba(139, 92, 246, 0.3); }
+.subtitle-move-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .caret { margin-left: 2px; font-size: 8px; opacity: 0.6; vertical-align: middle; }
 /* Native cue styling, so soft subtitles stay readable over bright scenes. */
 video::cue {
@@ -876,6 +944,36 @@ video::cue {
 }
 @media (max-width: 880px) {
   .quality-menu { right: 10px; bottom: 96px; }
+}
+
+/* Fullscreen contains both the picture and the room chat, so the composer
+   remains usable. Only the picture fades its controls on inactivity. */
+.layout.sidebar-hidden { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+.sidebar[hidden] { display: none; }
+.layout:fullscreen {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  gap: 0;
+  grid-template-columns: minmax(0, 1fr) clamp(160px, 30vw, 352px);
+  grid-template-rows: minmax(0, 1fr);
+  background: #000;
+}
+.layout:fullscreen.sidebar-hidden { grid-template-columns: minmax(0, 1fr); }
+.layout:fullscreen .stage-wrap { height: 100%; gap: 0; }
+.layout:fullscreen .stage { flex: 1; height: 100%; aspect-ratio: auto; border-radius: 0; box-shadow: none; }
+.layout:fullscreen .stage-meta,
+.layout:fullscreen .tabs,
+.layout:fullscreen .panel { display: none; }
+.layout:fullscreen #panel-chat { display: flex; }
+.layout:fullscreen .sidebar { max-height: none; height: 100%; border: 0; border-left: 1px solid var(--line); border-radius: 0; background: var(--bg-soft); }
+.layout:fullscreen .fullscreen-chat-title { display: block; flex: 1; }
+@media (max-width: 600px) {
+  .layout:fullscreen .chat-form { flex-wrap: wrap; padding: 8px; }
+  .layout:fullscreen .chat-form input { flex-basis: 100%; width: 100%; }
+  .layout:fullscreen .chat-form button { margin-left: auto; }
+  .layout:fullscreen .messages { padding: 8px; }
+  .layout:fullscreen .fullscreen-chat-title { padding: 12px 8px; }
 }
 
 .upload-retry {

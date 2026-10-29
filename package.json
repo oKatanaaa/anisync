@@ -12,6 +12,8 @@
     "test:ui": "node test/ui.mjs",
     "test:auth-ui": "node test/auth-ui.mjs",
     "test:playback": "node test/playback-ui.mjs",
+    "test:chat-ui": "node test/chat-ui.mjs",
+    "test:subtitle-ui": "node test/subtitle-ui.mjs",
     "test:upload-ui": "node test/upload-ui.mjs",
     "test:unit": "node --test test/*.test.js"
   },

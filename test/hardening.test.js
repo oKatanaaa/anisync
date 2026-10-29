@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import fss from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { execSync, execFileSync } from 'node:child_process';
 
 // The library reads its directories from config at import time, so the temp
 // dirs have to exist before the module loads.
@@ -61,6 +61,39 @@ test('shutdown kills whatever is still running', async () => {
 test('free space is readable, so the disk guard can refuse early', async () => {
   const free = await freeBytes(root);
   assert.ok(free === Infinity || free > 0, `free=${free}`);
+});
+
+test('font extraction prepares a feature-length remux without decoding the movie', { timeout: 25_000 }, async (t) => {
+  t.after(killAll);
+  const { config } = await import('../server/config.js');
+  const previous = config.maxVideoKbps;
+  config.maxVideoKbps = 0;
+  try {
+    const short = path.join(root, 'one-second.mp4');
+    const attachment = path.join(root, 'Fixture.ttf');
+    const font = Buffer.from('Font attachment payload for lossless extraction');
+    await fs.writeFile(attachment, font);
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=1920x1080:rate=24',
+      '-t', '1', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', short], { timeout: 10_000 });
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-stream_loop', '-1', '-i', short,
+      '-t', '4976', '-c', 'copy', '-attach', attachment, '-metadata:s:t:0', 'mimetype=application/x-truetype-font',
+      '-metadata:s:t:0', 'filename=Fixture.ttf',
+      path.join(mediaDir, 'Feature Length.mkv')], { timeout: 10_000 });
+    const stages = [];
+    const library = new Library({ onEvent: (event) => { if (event.type === 'progress') stages.push(event.stage); } });
+    await library.scan();
+    const item = [...library.items.values()].find((entry) => entry.title === 'Feature Length');
+    assert.ok(item.duration >= 4975);
+    await library.prepare(item.id);
+    assert.equal(item.prepared, true);
+    assert.deepEqual(await fs.readFile(path.join(cacheDir, item.id, 'fonts', 'Fixture.ttf')), font);
+    assert.ok(stages.indexOf('fonts') < stages.indexOf('encoding'));
+    assert.ok(stages.includes('subtitles') && stages.includes('poster'));
+  } finally {
+    config.maxVideoKbps = previous;
+    killAll();
+    await fs.rm(path.join(mediaDir, 'Feature Length.mkv'), { force: true });
+  }
 });
 
 test('a rendition that was deleted stops claiming to be prepared', async () => {
@@ -153,6 +186,27 @@ test('sidecar subtitle and audio files become switchable tracks', async () => {
   const audioPayload = listed.audioTracks.find((a) => a.index === 1);
   assert.ok(audioPayload.url.includes('/audio/1.m4a'));
   assert.equal(JSON.stringify(listed).includes(mediaDir), false, 'no absolute paths in the payload');
+
+  const videoBefore = await fs.readFile(path.join(cache, 'video.mp4'));
+  const metaBefore = JSON.parse(await fs.readFile(path.join(cache, 'meta.json'), 'utf8'));
+  const audioFile = path.join(cache, 'audio', '1.m4a');
+  // Simulate the legacy watchdog publishing an early, playable EOF. Even when
+  // the failure flag is absent, scanning must stop advertising the short file.
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=0.2',
+    '-c:a', 'aac', audioFile]);
+  const restored = new Library({});
+  await restored.scan();
+  const unavailable = restored.list().find((m) => m.id === item.id).audioTracks[1];
+  assert.equal(unavailable.missing, true);
+  assert.equal(unavailable.url, null, 'partial cached audio must not be advertised');
+  await restored.prepare(item.id);
+  assert.deepEqual(await fs.readFile(path.join(cache, 'video.mp4')), videoBefore, 'scan leaves video untouched');
+  const metaAfter = JSON.parse(await fs.readFile(path.join(cache, 'meta.json'), 'utf8'));
+  assert.deepEqual(metaAfter.variants, metaBefore.variants);
+  assert.deepEqual(metaAfter, metaBefore, 'validation never rewrites the prepared cache');
+  const restarted = new Library({});
+  await restarted.scan();
+  assert.equal(restarted.list().find((m) => m.id === item.id).audioTracks[1].missing, true);
 });
 
 test('a 4K HDR release is streamed at the 1080p cap, tone-mapped to SDR', async () => {

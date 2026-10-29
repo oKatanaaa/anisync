@@ -267,6 +267,10 @@ app.get('/api/media/:id/stream', async (req, res) => {
   const file = req.query.file;
   if (!isMediaId(id) || !isRendition(file)) return res.status(400).json({ error: 'Invalid rendition' });
   if (!library.get(id)) return res.status(404).json({ error: 'Unknown media' });
+  if (file.startsWith('audio/')) {
+    const track = library.get(id).audios.find((a) => a.index === Number(file.match(/\d+/)[0]));
+    if (!track || track.missing) return res.status(409).json({ error: 'Audio unavailable' });
+  }
   try {
     res.set('Cache-Control', 'no-store').json(await hlsCache.ensure(id, file));
   } catch (err) {
@@ -378,6 +382,8 @@ app.get('/media/:id/quality/:height/:kind', (req, res) => {
 app.get('/media/:id/audio/:file', (req, res) => {
   const { id, file } = req.params;
   if (!isMediaId(id) || !/^\d+\.m4a$/.test(file)) return res.status(400).end();
+  const track = library.get(id)?.audios.find((a) => a.index === Number(file.split('.')[0]));
+  if (!track || track.missing) return res.status(409).end();
   sendIfExists(res, path.join(config.cacheDir, id, 'audio', file), { 'Cache-Control': 'private, max-age=31536000, immutable' });
 });
 

@@ -6,6 +6,7 @@ import { config } from './config.js';
 import { run, ffprobeJson, detectEncoder, encoderArgs, parseProgress, videoRateLimit } from './ffmpeg.js';
 import { assToVtt } from './assToVtt.js';
 import { findSidecars } from './sidecars.js';
+import { encodeAudio, hasCompleteAudio } from './audio.js';
 
 const VIDEO_EXT = new Set(['.mkv', '.mp4', '.webm', '.avi', '.mov', '.m4v', '.ts', '.m2ts', '.flv']);
 const PROBE_VERSION = 3;
@@ -217,6 +218,23 @@ export class Library {
 
       this.items = next;
       await this.#collectGarbage(next);
+      await mapLimit([...next.values()].filter((item) => item.prepared), 4, async (item) => {
+        const meta = await this.#preparedMeta(item);
+        for (const track of (item.audios || []).filter((a) => !a.muxed)) {
+          const saved = meta?.audios?.find((a) => a.index === track.index);
+          const file = path.join(this.cacheDirFor(item.id), 'audio', `${track.index}.m4a`);
+          try {
+            const stat = await fs.stat(file);
+            const version = `${stat.size.toString(36)}${Math.round(stat.mtimeMs).toString(36)}`;
+            if (track.version !== version) {
+              const info = await ffprobeJson(file);
+              track.duration = Number(info.streams.find((s) => s.codec_type === 'audio')?.duration);
+            }
+            track.version = version;
+            track.missing = Boolean(saved?.missing) || !hasCompleteAudio(track.duration, item.duration);
+          } catch { track.missing = true; }
+        }
+      });
       return this.list();
     })().finally(() => {
       this.scanning = null;
@@ -440,6 +458,7 @@ export class Library {
           prepared: item.prepared,
           preparing: item.preparing,
           progress: item.progress,
+          preparationStage: item.preparationStage || null,
           // Only advertise a poster once the prepare step has actually written
           // one, otherwise every unprepared card fetches a 404 and flashes a
           // broken image.
@@ -468,7 +487,7 @@ export class Library {
             muxed: Boolean(a.muxed),
             external: a.origin === 'sidecar',
             // Track 0 is muxed into the video, so it needs no separate file.
-            url: a.index === 0 ? null : `/media/${item.id}/audio/${a.index}.m4a?v=${version}`,
+            url: a.muxed || a.missing ? null : `/media/${item.id}/audio/${a.index}.m4a?v=${a.version || version}`,
             missing: Boolean(a.missing),
           })),
           error: item.error,
@@ -567,6 +586,29 @@ export class Library {
 
     if (item.prepared && !item.preparing) return Promise.resolve(this.list().find((m) => m.id === id));
     return this.#enqueue(id, () => this.#prepare(item));
+  }
+
+  async #prepareExtraAudio(item) {
+    const dir = path.join(this.cacheDirFor(item.id), 'audio');
+    const tracks = (item.audios || []).filter((a) => !a.muxed);
+    if (!tracks.length) return;
+    await fs.mkdir(dir, { recursive: true });
+    await mapLimit(tracks, 2, async (track) => {
+      const target = path.join(dir, `${track.index}.m4a`);
+      try {
+        track.duration = await encodeAudio({
+          input: track.origin === 'sidecar' ? track.path : item.path,
+          stream: track.origin === 'sidecar' ? '0:a:0' : `0:a:${track.stream ?? track.index}`,
+          target, duration: item.duration,
+        });
+        const stat = await fs.stat(target);
+        track.version = `${stat.size.toString(36)}${Math.round(stat.mtimeMs).toString(36)}`;
+        track.missing = false;
+      } catch (err) {
+        track.missing = true;
+        console.warn(`Audio track ${item.id}/${track.index}: ${err.message}`);
+      }
+    });
   }
 
   /** Is this height already built (and still on disk)? */
@@ -705,6 +747,7 @@ export class Library {
 
   #progress(item, pct, stage) {
     item.progress = Math.max(0, Math.min(100, Math.round(pct)));
+    item.preparationStage = stage;
     this.onEvent({ type: 'progress', id: item.id, progress: item.progress, stage, height: item.preparingHeight || null });
   }
 
@@ -724,8 +767,11 @@ export class Library {
     try {
       // Subtitles and artwork first: they are fast and they make the UI feel
       // alive while the long encode runs.
+      this.#progress(item, 1, 'subtitles');
       const subs = await this.#extractSubs(item, subsDir);
+      this.#progress(item, 2, 'fonts');
       const fonts = await this.#extractFonts(item, fontsDir);
+      this.#progress(item, 3, 'poster');
       await this.#extractPoster(item, dir);
       this.#progress(item, 4, 'encoding');
 
@@ -762,24 +808,8 @@ export class Library {
       // Alternate audio tracks become their own AAC files: Chrome has no API for
       // selecting an audio track inside a <video>, so the player swaps a second
       // media element instead. Track 0 stays muxed for sample-accurate sound.
-      const extraAudio = (item.audios || []).filter((a) => a.index > 0 && a.codec !== '');
-      if (extraAudio.length) {
-        await fs.mkdir(path.join(dir, 'audio'), { recursive: true });
-        this.#progress(item, 96, 'audio');
-        await mapLimit(extraAudio, 2, async (track) => {
-          const target = path.join(dir, 'audio', `${track.index}.m4a`);
-          const input = track.origin === 'sidecar' ? track.path : item.path;
-          const map = track.origin === 'sidecar' ? '0:a:0' : `0:a:${track.stream ?? track.index}`;
-          const { code } = await run('ffmpeg', [
-            '-hide_banner', '-nostdin', '-y', '-v', 'error',
-            '-i', input,
-            '-map', map,
-            '-ac', '2', '-c:a', 'aac', '-b:a', '192k',
-            '-movflags', '+faststart', '-f', 'mp4', target,
-          ], { stallMs: 120_000 });
-          if (code !== 0) track.missing = true;
-        });
-      }
+      this.#progress(item, 96, 'audio');
+      await this.#prepareExtraAudio(item);
 
       // Keep the original stream list (including bitmap tracks) and merge in
       // whatever we managed to extract, so the UI can explain what is missing.
@@ -925,8 +955,11 @@ export class Library {
   async #extractFonts(item, fontsDir) {
     const { code } = await run(
       'ffmpeg',
-      ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-dump_attachment:t', '', '-i', item.path, '-f', 'null', '-'],
-      { cwd: fontsDir },
+      // Attachments are read with the input header. Without a zero-duration,
+      // stream-copy output, the null muxer decodes the entire movie first.
+      ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-dump_attachment:t', '', '-i', item.path,
+        '-map', '0:v:0', '-c', 'copy', '-t', '0', '-f', 'null', '-'],
+      { cwd: fontsDir, maxRuntimeMs: 60_000 },
     );
     if (code !== 0) return [];
     let names = [];

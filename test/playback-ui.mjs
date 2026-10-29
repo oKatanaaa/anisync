@@ -243,6 +243,28 @@ try {
   assert.ok(audioGap < 0.3, `alternate audio gap ${audioGap}`);
   console.log('PASS rapid swaps, soft subtitles, and managed alternate audio');
 
+  await click(a, '#playBtn');
+  await until(async () => !(await snapshot(b)).playing, 'pause before audio validation');
+  const brokenAudio = path.join(temp, 'cache', id, 'audio', '1.m4a');
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=20',
+    '-c:a', 'aac', brokenAudio]);
+  await fetch(`${base}/api/rescan`, { method: 'POST' });
+  await until(async () => (await snapshot(b)).audioTrack === 0, 'unavailable selected audio falls back');
+  assert.equal((await fetch(`${base}/api/media/${id}/stream?file=audio%2F1.m4a`)).status, 409);
+  assert.equal((await fetch(`${base}/media/${id}/audio/1.m4a`)).status, 409);
+  await b.evaluate(() => document.getElementById('subsBtn').click());
+  assert.equal(await b.$$eval('#audioList button', (buttons) =>
+    buttons.some((button) => button.textContent.includes('Japanese') && button.disabled && button.textContent.includes('unavailable'))), true);
+  await b.reload();
+  await b.waitForSelector('#joinForm button:not([disabled])');
+  await b.click('#joinForm button');
+  await until(async () => { const s = await snapshot(b); return s.users === 2 && s.readyState >= 3 && !s.sourceLoading; }, 'rejoin after invalid audio');
+  assert.equal((await snapshot(b)).audioTrack, 0, 'a saved unavailable track is never loaded');
+  const beforeAudioRecovery = (await snapshot(b)).currentTime;
+  await click(a, '#playBtn');
+  await until(async () => { const s = await snapshot(b); return !s.buffering && s.currentTime > beforeAudioRecovery + 0.5; }, 'both viewers continue with valid audio');
+  console.log('PASS short audio is rejected by both media routes, disabled in the menu, and cannot strand viewers or a saved selection');
+
   forceFallback = true;
   failVideoOnce = true;
   const beforeFallback = (await snapshot(b)).currentTime;
