@@ -780,7 +780,23 @@ export class Library {
 
       // Running out of space halfway through a two-hour encode costs the whole
       // encode, so refuse to start when the room is obviously not there.
-      const need = Math.max(item.size * 2, 1.5 * 1024 ** 3);
+      //
+      // Space actually needed ≈ the encoded output (bounded by maxVideoKbps) +
+      // the 720p alternate + audio tracks + HLS segments. Bounding by the source
+      // size punished huge-bitrate remuxes (a 34 GiB 50 Mbps file still encodes
+      // to a few GiB at CRF 21), so the floor is now driven by bitrate & duration
+      // with the source-size term demoted to a small multiplier.
+      const outKbps = Math.max(
+        videoRateLimit(Math.min(item.height || config.maxHeight, config.maxHeight), config.maxVideoKbps),
+        3500 // CRF-mode ceiling guard when maxVideoKbps is disabled (0)
+      );
+      const durS = Math.max(item.duration || 0, 60);
+      const bytesOf = (kbps) => Math.round((kbps * 1000 * durS) / 8) + 192 * 1000 / 8 * durS;
+      const need = Math.max(
+        Math.round(bytesOf(outKbps) * 1.35) + // main + 720p alt (~0.35x) + hls headroom
+          Math.round(item.size * 0.1), // sidecars/fragility margin, source-proportional
+        1.5 * 1024 ** 3
+      );
       const free = await freeBytes(this.cacheDir);
       if (free < need) {
         throw new Error(`not enough disk space: ${fmtBytes(free)} free, about ${fmtBytes(need)} needed`);
