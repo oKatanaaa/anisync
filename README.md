@@ -54,13 +54,10 @@ private network and use HTTPS for remote connections so the password is encrypte
 By default Docker publishes the app only on localhost. For direct LAN access,
 set `HOST_BIND=0.0.0.0` in `.env` and use `http://<server-ip>:8080`.
 
-For remote access, install Tailscale on the host and use:
-
-```sh
-tailscale serve --bg --https=8443 http://127.0.0.1:8080
-```
-
-Friends on your tailnet can open `https://<machine>.<tailnet>.ts.net:8443`.
+For remote access over the internet, put the app behind HTTPS — with a reverse
+proxy (Caddy/nginx) on your own domain, or a tunnel of your choice. The shared
+password is sent on every login, so plain HTTP over the public internet is not
+safe.
 
 ## Settings
 
