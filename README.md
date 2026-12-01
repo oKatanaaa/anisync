@@ -4,6 +4,8 @@ A self-hosted watch party for friends. Play, pause and seek stay in sync, with
 per-viewer audio, subtitles and quality. Supports MKV, HEVC, ASS subtitles,
 embedded fonts and external tracks. Files are prepared once with FFmpeg and cached.
 
+![AniSync room: synchronized video stage, chat and library](docs/screenshot.png)
+
 ## Deploy with Docker
 
 Requires Docker with the Compose plugin.
