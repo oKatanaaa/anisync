@@ -49,15 +49,10 @@ Keep space for the source files, transcodes and HLS packages.
 
 ### Let friends connect
 
-AniSync uses one shared password, with no individual accounts. Keep access on a
-private network and use HTTPS for remote connections so the password is encrypted.
-By default Docker publishes the app only on localhost. For direct LAN access,
-set `HOST_BIND=0.0.0.0` in `.env` and use `http://<server-ip>:8080`.
-
-For remote access over the internet, put the app behind HTTPS — with a reverse
-proxy (Caddy/nginx) on your own domain, or a tunnel of your choice. The shared
-password is sent on every login, so plain HTTP over the public internet is not
-safe.
+AniSync uses one shared password, with no individual accounts. By default Docker
+publishes the app only on localhost. For direct LAN access, set `HOST_BIND=0.0.0.0`
+in `.env` and use `http://<server-ip>:8080`. Exposing the port on a public server
+works the same way — the password is the only gate.
 
 ## Settings
 
