@@ -47,13 +47,6 @@ and click **Rescan folder**. Changing paths does not move existing files; when
 upgrading from Docker's media/cache volumes, copy their contents first.
 Keep space for the source files, transcodes and HLS packages.
 
-### Let friends connect
-
-AniSync uses one shared password, with no individual accounts. By default Docker
-publishes the app only on localhost. For direct LAN access, set `HOST_BIND=0.0.0.0`
-in `.env` and use `http://<server-ip>:8080`. Exposing the port on a public server
-works the same way — the password is the only gate.
-
 ## Settings
 
 Copy `.env.example` to `.env`, change what you need, then run
