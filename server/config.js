@@ -27,12 +27,13 @@ export const config = {
 
   /**
    * How subtitles reach the viewer.
-   *   'bake'  — render ASS into the video with libass at encode time (typesetting
-   *             survives, no browser wasm, cannot be switched off).
    *   'track' — serve a WebVTT track the browser can toggle (styling is lost).
+   *   'bake'  — render ASS into the video with libass at encode time (typesetting
+   *             survives, no browser wasm, cannot be switched off — turning them
+   *             off costs a second subtitle-free encode of the whole episode).
    *   'off'   — ignore subtitles entirely (raw viewing).
    */
-  subtitles: process.env.SUBTITLES || 'bake',
+  subtitles: process.env.SUBTITLES || 'track',
 
   /** Cap the stored rendition; 1080p is plenty for a laptop screen. */
   maxHeight: num(process.env.MAX_HEIGHT, 1080),

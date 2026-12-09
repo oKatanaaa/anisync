@@ -613,13 +613,20 @@ await scenario('mute and volume', async () => {
 await scenario('subtitles', async () => {
   const a = await join(await newPage(), 'Vera');
   await openEpisode(a);
-  // Burned-in subtitles cannot be removed from the picture, but the viewer can
-  // still ask for a subtitle-free rendition, so the control is offered.
-  check('the track control is offered for burned-in subtitles', await visible(a, '#subsBtn'), '', a);
+  // The subtitle menu must exist in both modes: soft tracks on a `track` server,
+  // styled + off on a `bake` one.
+  check('the track control is offered for every subtitle mode', await visible(a, '#subsBtn'), '', a);
   await click(a, '#subsBtn');
   const bakedOptions = await a.evaluate(() => [...document.querySelectorAll('#subList .track-item .track-name')].map((n) => n.textContent));
   check('it offers the styled track and an off switch', bakedOptions.includes('Off') && bakedOptions.length >= 2, JSON.stringify(bakedOptions), a);
-  check('meta explains the subtitles are baked', /burned in/i.test(await text(a, '#nowSub')), await text(a, '#nowSub'), a);
+  // A `track` server prepares soft WebVTT, so nothing is burned into the picture
+  // and there is no styled entry to explain. Only bake servers get that line.
+  const styled = await a.evaluate(() =>
+    [...document.querySelectorAll('#subList .track-item')].some((n) => /styled/i.test(n.textContent)),
+  );
+  if (styled) {
+    check('meta explains the subtitles are baked', /burned in/i.test(await text(a, '#nowSub')), await text(a, '#nowSub'), a);
+  }
 });
 
 await scenario('upload validation', async () => {

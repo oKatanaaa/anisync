@@ -10,7 +10,7 @@ services:
       PASSWORD: ${PASSWORD:?Set PASSWORD in .env before starting AniSync}
       ENCODER: ${ENCODER:-x264}
       MAX_VIEWERS: ${MAX_VIEWERS:-8}
-      SUBTITLES: ${SUBTITLES:-bake}
+      SUBTITLES: ${SUBTITLES:-track}
       MAX_HEIGHT: ${MAX_HEIGHT:-1080}
       ALT_HEIGHTS: ${ALT_HEIGHTS:-720}
       CRF: ${CRF:-21}

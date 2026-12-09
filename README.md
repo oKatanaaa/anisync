@@ -63,7 +63,7 @@ Copy `.env.example` to `.env`, change what you need, then run
 | `CACHE_DIR` | `./cache` | Prepared media and saved room state folder on the host |
 | `MAX_VIEWERS` | `8` | Room capacity |
 | `ENCODER` | `x264` | CPU encoding; hardware encoders need GPU access configured separately |
-| `SUBTITLES` | `bake` | `bake` preserves ASS styling; `track` uses soft WebVTT; `off` disables subtitles |
+| `SUBTITLES` | `track` | `track` serves soft WebVTT the viewer can toggle; `bake` burns ASS into the picture (keeps styling, but turning it off needs a second subtitle-free encode); `off` disables subtitles |
 | `MAX_HEIGHT` | `1080` | Maximum prepared video height |
 | `ALT_HEIGHTS` | `720` | Extra qualities, prepared on demand; e.g. `720,480` |
 | `MAX_VIDEO_KBPS` | `3500` | Video bitrate ceiling, scaled down for lower qualities; `0` disables it |
