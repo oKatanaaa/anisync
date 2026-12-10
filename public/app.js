@@ -1612,13 +1612,20 @@ function renderLibrary() {
       err.title = media.error;
       row.appendChild(err);
     } else if (!media.prepared) {
+      // Encode slots are serialised server-side: a click on a second card puts
+      // that episode in line behind the running one, and the card has to say so
+      // or the click looks ignored.
+      const waiting = Boolean(media.queued) && !media.preparing;
       const prep = document.createElement('button');
       prep.className = 'btn ghost compact';
-      prep.textContent = media.preparing ? 'Preparing…' : 'Prepare';
-      prep.disabled = media.preparing;
+      prep.textContent = media.preparing ? 'Preparing…'
+        : waiting ? `Queued · #${media.queuePosition ?? 1}`
+          : 'Prepare';
+      prep.disabled = media.preparing || waiting;
+      prep.title = waiting ? 'Waiting for the current encode to finish' : '';
       prep.onclick = async () => {
         prep.disabled = true;
-        prep.textContent = 'Preparing…';
+        prep.textContent = 'Queued…';
         await fetch(`/api/media/${media.id}/prepare`, { method: 'POST' });
         refreshLibrary();
       };
@@ -1633,8 +1640,9 @@ function renderLibrary() {
       encode.dataset.building = String(Boolean(quality.preparing));
       encode.textContent = quality.ready ? '720p ready'
         : quality.preparing ? (quality.progress == null ? '720p queued…' : `720p · ${quality.progress}%`)
-          : 'Encode 720p';
-      encode.disabled = quality.ready || quality.preparing;
+          : quality.queued ? '720p queued…'
+            : 'Encode 720p';
+      encode.disabled = quality.ready || quality.preparing || quality.queued;
       encode.title = quality.ready ? '720p is available in the player’s quality menu'
         : 'Prepare a 720p copy without changing playback';
       encode.onclick = async () => {

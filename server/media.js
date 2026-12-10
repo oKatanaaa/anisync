@@ -96,6 +96,12 @@ export class Library {
     /** @type {Map<string, object>} */
     this.items = new Map();
     this.inflight = new Map();
+    /**
+     * Keys waiting for their turn, in order. `inflight` says a job exists;
+     * this says it has not started yet, which is what lets the library show
+     * "queued · #2" instead of looking like the click did nothing.
+     */
+    this.queue = [];
     this.preparingIds = new Set();
     /** Upload temp file names (.part) that are mid-transfer; the scan must not sweep them. */
     this.activeUploads = new Set();
@@ -428,6 +434,13 @@ export class Library {
   }
 
   list() {
+    // Where each episode sits in the encode queue: the first job for an episode
+    // decides its position, and `1` means "next up".
+    const waiting = new Map();
+    this.queue.forEach((key, i) => {
+      const id = key.split(':')[0];
+      if (!waiting.has(id)) waiting.set(id, i + 1);
+    });
     return [...this.items.values()]
       .map((item) => {
         const version = `${item.size.toString(36)}${Math.round(item.mtimeMs).toString(36)}`;
@@ -455,6 +468,10 @@ export class Library {
           fonts: item.fonts,
           prepared: item.prepared,
           preparing: item.preparing,
+          // Waiting for the single encode slot; the card says so instead of
+          // looking untouched while someone else's episode is being built.
+          queued: waiting.has(item.id),
+          queuePosition: waiting.get(item.id) ?? null,
           progress: item.progress,
           preparationStage: item.preparationStage || null,
           // Only advertise a poster once the prepare step has actually written
@@ -524,7 +541,10 @@ export class Library {
           : !item.bakedSubs && kinds.includes('styled') ? `/media/${item.id}/quality/${height}/video.mp4?v=${version}` : null,
         // The styled copy is what the menu checks before switching.
         ready: kinds.includes('styled'),
-        preparing: this.inflight.has(`${item.id}:h${height}`),
+        // A job that has not started yet is queued, not preparing: the card can
+        // then say which of the two it is.
+        preparing: this.inflight.has(`${item.id}:h${height}`) && !this.queue.includes(`${item.id}:h${height}`),
+        queued: this.queue.includes(`${item.id}:h${height}`),
         progress: item.preparingHeight === height ? item.progress : null,
       });
     }
@@ -623,11 +643,29 @@ export class Library {
   /** Serialise heavy work; one encode at a time, deduplicated by key. */
   #enqueue(key, work) {
     if (this.inflight.has(key)) return this.inflight.get(key);
-    const task = this.chain.then(work);
+    this.queue.push(key);
+    this.onEvent({ type: 'queued' });
+    const task = this.chain.then(() => {
+      // Leaving the waiting list is the same moment the work starts, so a job
+      // is never both queued and preparing.
+      this.#dequeue(key);
+      return work();
+    });
     this.chain = task.catch(() => {}); // keep the queue alive after a failure
-    const done = task.finally(() => this.inflight.delete(key));
+    const done = task.finally(() => {
+      this.#dequeue(key);
+      this.inflight.delete(key);
+    });
     this.inflight.set(key, done);
     return done;
+  }
+
+  #dequeue(key) {
+    const at = this.queue.indexOf(key);
+    if (at === -1) return;
+    this.queue.splice(at, 1);
+    // Positions behind this one just moved up.
+    if (this.queue.length) this.onEvent({ type: 'queued' });
   }
 
   /**
