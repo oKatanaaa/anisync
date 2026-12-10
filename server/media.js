@@ -6,7 +6,7 @@ import { config } from './config.js';
 import { run, ffprobeJson, detectEncoder, encoderArgs, parseProgress, videoRateLimit } from './ffmpeg.js';
 import { assToVtt } from './assToVtt.js';
 import { findSidecars } from './sidecars.js';
-import { encodeAudio, hasCompleteAudio } from './audio.js';
+import { encodeAudio, measuredAudioDuration } from './audio.js';
 
 const VIDEO_EXT = new Set(['.mkv', '.mp4', '.webm', '.avi', '.mov', '.m4v', '.ts', '.m2ts', '.flv']);
 const PROBE_VERSION = 3;
@@ -219,19 +219,17 @@ export class Library {
       this.items = next;
       await this.#collectGarbage(next);
       await mapLimit([...next.values()].filter((item) => item.prepared), 4, async (item) => {
-        const meta = await this.#preparedMeta(item);
         for (const track of (item.audios || []).filter((a) => !a.muxed)) {
-          const saved = meta?.audios?.find((a) => a.index === track.index);
           const file = path.join(this.cacheDirFor(item.id), 'audio', `${track.index}.m4a`);
           try {
             const stat = await fs.stat(file);
             const version = `${stat.size.toString(36)}${Math.round(stat.mtimeMs).toString(36)}`;
-            if (track.version !== version) {
-              const info = await ffprobeJson(file);
-              track.duration = Number(info.streams.find((s) => s.codec_type === 'audio')?.duration);
-            }
+            // A file on disk is served as-is. No length verdict is recorded, or
+            // inherited from an earlier run, so a rendition that landed later
+            // can never be shadowed by an old failure.
+            if (track.version !== version) track.duration = measuredAudioDuration(await ffprobeJson(file));
             track.version = version;
-            track.missing = Boolean(saved?.missing) || !hasCompleteAudio(track.duration, item.duration);
+            track.missing = false;
           } catch { track.missing = true; }
         }
       });
@@ -599,7 +597,7 @@ export class Library {
         track.duration = await encodeAudio({
           input: track.origin === 'sidecar' ? track.path : item.path,
           stream: track.origin === 'sidecar' ? '0:a:0' : `0:a:${track.stream ?? track.index}`,
-          target, duration: item.duration,
+          target,
         });
         const stat = await fs.stat(target);
         track.version = `${stat.size.toString(36)}${Math.round(stat.mtimeMs).toString(36)}`;

@@ -190,15 +190,15 @@ test('sidecar subtitle and audio files become switchable tracks', async () => {
   const videoBefore = await fs.readFile(path.join(cache, 'video.mp4'));
   const metaBefore = JSON.parse(await fs.readFile(path.join(cache, 'meta.json'), 'utf8'));
   const audioFile = path.join(cache, 'audio', '1.m4a');
-  // Simulate the legacy watchdog publishing an early, playable EOF. Even when
-  // the failure flag is absent, scanning must stop advertising the short file.
+  // A rendition shorter than the episode is served as-is: there is no length
+  // gate, so the published file is the authority on its own length.
   execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=0.2',
     '-c:a', 'aac', audioFile]);
   const restored = new Library({});
   await restored.scan();
-  const unavailable = restored.list().find((m) => m.id === item.id).audioTracks[1];
-  assert.equal(unavailable.missing, true);
-  assert.equal(unavailable.url, null, 'partial cached audio must not be advertised');
+  const short = restored.list().find((m) => m.id === item.id).audioTracks[1];
+  assert.equal(short.missing, false);
+  assert.ok(short.url.includes('/audio/1.m4a'), 'a cached track is advertised as-is');
   await restored.prepare(item.id);
   assert.deepEqual(await fs.readFile(path.join(cache, 'video.mp4')), videoBefore, 'scan leaves video untouched');
   const metaAfter = JSON.parse(await fs.readFile(path.join(cache, 'meta.json'), 'utf8'));
@@ -206,7 +206,7 @@ test('sidecar subtitle and audio files become switchable tracks', async () => {
   assert.deepEqual(metaAfter, metaBefore, 'validation never rewrites the prepared cache');
   const restarted = new Library({});
   await restarted.scan();
-  assert.equal(restarted.list().find((m) => m.id === item.id).audioTracks[1].missing, true);
+  assert.equal(restarted.list().find((m) => m.id === item.id).audioTracks[1].missing, false);
 });
 
 test('a 4K HDR release is streamed at the 1080p cap, tone-mapped to SDR', async () => {
